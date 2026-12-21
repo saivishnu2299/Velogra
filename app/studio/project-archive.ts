@@ -48,8 +48,24 @@ export function toSketchFile(
   };
 }
 
+const format = "velogra/1";
+const metadataName = "canvas-project.json";
+const instructions = (name: string) =>
+  `${name}\nCreated with Velogra. Code becomes form.\n\nOpen index.html in a browser. For loading local data or media,\nserve this folder with a local HTTP server.\np5.js libraries require an internet connection.\n`;
+
+// Older archives inserted one unmarked script per export. Only recognize the
+// exact generated preamble directly after <head>, leaving authored JS alone.
+function cleanIndex(html: string, legacy: boolean) {
+  return html.replace(
+    legacy
+      ? /(<head\b[^>]*>)(?:\n<script>window\.studio \?\?= \{"hue":[\d.]+,"density":[\d.]+,"speed":[\d.]+\};<\/script>)+/i
+      : /(<head\b[^>]*>)\n<script data-velogra-defaults>window\.studio \?\?= \{[^<]*\};<\/script>/i,
+    "$1",
+  );
+}
+
 export function projectZIP(project: Project): Blob {
-  const files: Record<string, Uint8Array> = {};
+  const files: Record<string, Uint8Array> = Object.create(null);
   for (const file of project.files) {
     files[file.name] = file.binary
       ? Uint8Array.from(atob(file.content.split(",")[1]), (c) =>
@@ -59,18 +75,29 @@ export function projectZIP(project: Project): Blob {
   }
   const index = project.files.find((file) => file.name === "index.html");
   if (index) {
+    // Previously imported projects still have the old preamble in storage,
+    // even when the author has since edited their README.
+    const source = cleanIndex(index.content, true);
     files["index.html"] = strToU8(
-      index.content.replace(
-        /<head([^>]*)>/i,
+      source.replace(
+        /<head\b[^>]*>/i,
         // Standalone defaults must not overwrite the runtime's current controls
         // when this archive is imported and edited again in Velogra.
-        `<head$1>\n<script>window.studio ??= ${JSON.stringify(project.params)};</script>`,
+        `$&\n<script data-velogra-defaults>window.studio ??= ${JSON.stringify(project.params)};</script>`,
       ),
     );
   }
-  files["canvas-project.json"] = strToU8(
+  // Never overwrite a user's file with generated metadata or instructions.
+  let manifest = metadataName;
+  for (let i = 1; manifest in files; i++) manifest = `canvas-project-${i}.json`;
+  const generatedReadme = !("README.txt" in files);
+  if (generatedReadme)
+    files["README.txt"] = strToU8(instructions(project.name));
+  files[manifest] = strToU8(
     JSON.stringify(
       {
+        format,
+        generatedReadme,
         name: project.name,
         params: project.params,
         variations: project.variations,
@@ -80,9 +107,6 @@ export function projectZIP(project: Project): Blob {
       null,
       2,
     ),
-  );
-  files["README.txt"] = strToU8(
-    `${project.name}\nCreated with Velogra. Code becomes form.\n\nOpen index.html in a browser. For loading local data or media,\nserve this folder with a local HTTP server.\np5.js libraries require an internet connection.\n`,
   );
   return new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], {
     type: "application/zip",
@@ -154,12 +178,39 @@ export async function importProjectZIP(file: File): Promise<Project> {
       .slice(0, 80) || "Untitled project";
   next.template = "custom";
   next.files = imported;
-  const metadata = imported.find(
-    (entry) => entry.name === "canvas-project.json",
+  let metadata: SketchFile | undefined;
+  let generatedReadme = false;
+  // Prefer the explicitly marked record even if an authored JSON file has
+  // the conventional name. Keep unrelated JSON in the project.
+  const manifests = imported.filter((entry) =>
+    /^canvas-project(?:-\d+)?\.json$/.test(entry.name),
   );
-  if (metadata) {
+  // Numbered records are used when canvas-project.json is a project asset.
+  manifests.sort(
+    (a, b) => Number(a.name === metadataName) - Number(b.name === metadataName),
+  );
+  for (const entry of manifests) {
     try {
-      const info = JSON.parse(metadata.content);
+      const info = JSON.parse(entry.content);
+      const legacy = info?.format !== format;
+      if (
+        legacy &&
+        (entry.name !== metadataName ||
+          !readSettings(info?.params) ||
+          typeof info.name !== "string" ||
+          typeof info.version !== "string")
+      )
+        continue;
+      metadata = entry;
+      const index = imported.find((item) => item.name === "index.html");
+      if (index) index.content = cleanIndex(index.content, legacy);
+      generatedReadme =
+        (legacy || info.generatedReadme === true) &&
+        imported.some(
+          (item) =>
+            item.name === "README.txt" &&
+            item.content === instructions(info.name),
+        );
       if (typeof info.name === "string")
         next.name = info.name.trim().slice(0, 80) || next.name;
       if (templates.some((template) => template.id === info.template))
@@ -169,8 +220,10 @@ export async function importProjectZIP(file: File): Promise<Project> {
       next.params = readSettings(info.params) ?? next.params;
       const variations = readVariations(info.variations);
       if (variations.length) next.variations = variations;
+      break;
     } catch {}
-  } else {
+  }
+  if (!metadata) {
     const version = imported
       .find((entry) => entry.name === "index.html")
       ?.content.match(/p5@([\d.]+)\/lib\/p5/);
@@ -178,11 +231,12 @@ export async function importProjectZIP(file: File): Promise<Project> {
       next.version = version[1];
   }
   next.files = next.files.filter(
-    (entry) => entry.name !== "canvas-project.json",
+    (entry) =>
+      entry !== metadata && !(generatedReadme && entry.name === "README.txt"),
   );
   if (!next.files.some((entry) => entry.name === "index.html"))
     next.files.push({ name: "index.html", content: html(next.version) });
-  if (!next.files.some((entry) => entry.name === "style.css"))
+  if (!metadata && !next.files.some((entry) => entry.name === "style.css"))
     next.files.push({ name: "style.css", content: css });
   return next;
 }

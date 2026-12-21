@@ -11,7 +11,7 @@ import {
 } from "../app/studio/projects";
 import { makeProject, templates } from "../app/studio/templates";
 import { importProjectZIP, projectZIP } from "../app/studio/project-archive";
-import { strToU8, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 test("project library persistence and archive workflows", async (suite) => {
   await suite.test(
@@ -161,6 +161,103 @@ test("project library persistence and archive workflows", async (suite) => {
       assert.equal(
         imported.files.find((file) => file.name === "sketch.js")?.content,
         project.files[0].content,
+      );
+    },
+  );
+
+  await suite.test(
+    "repeated exports keep source intact, with one current set of standalone defaults",
+    async () => {
+      const original = makeProject();
+      const index = original.files.find((f) => f.name === "index.html")!;
+      index.content = index.content.replace("<head>", '<head lang="en">');
+      let project = original;
+      for (const hue of [15, 90, 270]) {
+        project.params.hue = hue;
+        const zip = new File([projectZIP(project)], "repeat.zip");
+        const html = strFromU8(
+          unzipSync(new Uint8Array(await zip.arrayBuffer()))["index.html"],
+        );
+        assert.equal(html.match(/window\.studio \?\?=/g)?.length, 1);
+        assert.ok(html.includes(JSON.stringify(project.params)));
+        project = await importProjectZIP(zip);
+        assert.equal(project.params.hue, hue);
+        assert.deepEqual(
+          project.files.map(({ name, content }) => [name, content]),
+          original.files.map(({ name, content }) => [name, content]),
+        );
+      }
+    },
+  );
+
+  await suite.test(
+    "an authored README and JSON files survive metadata name collisions",
+    async () => {
+      const project = makeProject();
+      project.files = project.files.filter((f) => f.name !== "style.css");
+      project.files.push(
+        { name: "README.txt", content: "My project notes" },
+        { name: "canvas-project.json", content: '{"name":"My own file"}' },
+        { name: "canvas-project-1.json", content: "[]" },
+      );
+      const copy = await importProjectZIP(
+        new File([projectZIP(project)], "test.zip"),
+      );
+      assert.equal(copy.name, project.name);
+      assert.deepEqual(
+        copy.files.map(({ name, content }) => [name, content]),
+        project.files.map(({ name, content }) => [name, content]),
+      );
+    },
+  );
+
+  await suite.test(
+    "legacy ZIPs recover from duplicated defaults without changing other scripts",
+    async () => {
+      const { name, version, params, template } = makeProject();
+      const defaults =
+        "\n<script>window.studio ??= " + JSON.stringify(params) + ";</script>";
+      const authored = "<script>window.studio ??= { custom: true };</script>";
+      const zip = zipSync({
+        "index.html": strToU8(
+          "<head>" + defaults.repeat(3) + authored + "</head>",
+        ),
+        "canvas-project.json": strToU8(
+          JSON.stringify({ name, version, params, template }),
+        ),
+        "README.txt": strToU8("Keep my notes"),
+      });
+      const copy = await importProjectZIP(
+        new File([zip as Uint8Array<ArrayBuffer>], "legacy.zip"),
+      );
+      assert.equal(copy.files[0].content, "<head>" + authored + "</head>");
+      assert.equal(copy.files[1].content, "Keep my notes");
+    },
+  );
+
+  await suite.test(
+    "old projects already in browser storage keep edited notes and get fresh defaults",
+    async () => {
+      const project = makeProject();
+      const index = project.files.find((file) => file.name === "index.html")!;
+      const original = index.content;
+      const defaults =
+        "\n<script>window.studio ??= " +
+        JSON.stringify(project.params) +
+        ";</script>";
+      index.content = original.replace("<head>", "<head>" + defaults.repeat(2));
+      project.files.push({ name: "README.txt", content: "Personal notes" });
+      project.params.hue = 310;
+      const zip = new File([projectZIP(project)], "previous.zip");
+      const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+      const exported = strFromU8(entries["index.html"]);
+      assert.equal(exported.match(/window\.studio \?\?=/g)?.length, 1);
+      assert.ok(exported.includes(JSON.stringify(project.params)));
+      assert.equal(strFromU8(entries["README.txt"]), "Personal notes");
+      const reopened = await importProjectZIP(zip);
+      assert.equal(
+        reopened.files.find((file) => file.name === "index.html")!.content,
+        original,
       );
     },
   );

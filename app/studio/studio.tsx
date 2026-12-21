@@ -323,6 +323,7 @@ export default function Studio({ projectId }: { projectId: string }) {
     [splitControls, setSplitControls] = useState(false),
     [present, setPresent] = useState(false),
     [filesOpen, setFilesOpen] = useState(false),
+    [renameTarget, setRenameTarget] = useState(""),
     [fileName, setFileName] = useState(""),
     [fileError, setFileError] = useState(""),
     [deleteFile, setDeleteFile] = useState<string | null>(null);
@@ -342,6 +343,7 @@ export default function Studio({ projectId }: { projectId: string }) {
   // Keep CodeMirror mounted after first use to preserve undo and selections.
   const [editorOpened, setEditorOpened] = useState(false);
   const changeView = (next: "split" | "canvas" | "code") => {
+    if (mobile) setFilesOpen(false);
     if (next !== "canvas") setEditorOpened(true);
     canvasBounds.current = iframe.current?.getBoundingClientRect() ?? null;
     canvasMotion.current?.cancel();
@@ -470,6 +472,7 @@ export default function Studio({ projectId }: { projectId: string }) {
   }, [cancelClip]);
   const runAndShow = useCallback(() => {
     if (recording.current) return;
+    if (mobile) setFilesOpen(false);
     setView((previous) =>
       previous === "code" ? (mobile ? "canvas" : "split") : previous,
     );
@@ -815,6 +818,10 @@ export default function Studio({ projectId }: { projectId: string }) {
         ],
         tabWidth: 2,
       });
+      if (projectRef.current?.files.find((file) => file.name === f.name) !== f) {
+        toast.info("The file changed while formatting. Try again.");
+        return;
+      }
       update((p) => ({
         ...p,
         files: p.files.map((file) =>
@@ -847,6 +854,11 @@ export default function Studio({ projectId }: { projectId: string }) {
       toast.error("Could not export this project.");
     }
   };
+  const openFile = (name: string) => {
+    setActive(name);
+    if (view === "canvas") changeView(mobile ? "code" : "split");
+    if (mobile) setFilesOpen(false);
+  };
   const onImport = async (files: FileList | null) => {
     if (!files?.length) return;
     try {
@@ -865,7 +877,10 @@ export default function Studio({ projectId }: { projectId: string }) {
             ? f.name
             : `assets/${f.name}`;
           if (!validName(name)) throw new Error("Choose a valid file name.");
-          if (project?.files.some((existing) => existing.name === name))
+          if (
+            project?.files.some((existing) => existing.name === name) ||
+            imports.some((existing) => existing.name === name)
+          )
             throw new Error(
               `${name} already exists. Rename it before importing.`,
             );
@@ -874,7 +889,7 @@ export default function Studio({ projectId }: { projectId: string }) {
           );
         }
         update((p) => ({ ...p, files: [...p.files, ...imports] }));
-        setActive(imports[0].name);
+        openFile(imports[0].name);
         toast.success(
           `${imports.length} ${imports.length === 1 ? "file" : "files"} added`,
         );
@@ -893,18 +908,24 @@ export default function Studio({ projectId }: { projectId: string }) {
       );
       return;
     }
+    if (modal === "rename" && name === renameTarget) {
+      setModal(null);
+      return;
+    }
     if (project?.files.some((f) => f.name === name)) {
       setFileError("A file with this name already exists.");
       return;
     }
     if (modal === "rename") {
-      if (active === "index.html") {
+      if (renameTarget === "index.html") {
         setFileError("Keep index.html as the project entry point.");
         return;
       }
       update((p) => ({
         ...p,
-        files: p.files.map((f) => (f.name === active ? { ...f, name } : f)),
+        files: p.files.map((f) =>
+          f.name === renameTarget ? { ...f, name } : f,
+        ),
       }));
       toast.success(
         "File renamed. Update its references in index.html if needed.",
@@ -930,7 +951,7 @@ export default function Studio({ projectId }: { projectId: string }) {
           : "File created. Use its path in your sketch.",
       );
     }
-    setActive(name);
+    openFile(name);
     setModal(null);
   };
   const changeLibrary = (url: string, remove = false) => {
@@ -1176,6 +1197,7 @@ export default function Studio({ projectId }: { projectId: string }) {
     !present &&
     (view === "split" ? splitControls : view === "canvas" && controls);
   const showControls = (open: boolean) => {
+    if (mobile) setFilesOpen(false);
     if (view === "split") setSplitControls(open);
     else setControls(open);
     if (view === "code") changeView("canvas");
@@ -1830,12 +1852,7 @@ export default function Studio({ projectId }: { projectId: string }) {
                         <SidebarMenuButton
                           className="file"
                           isActive={f.name === active}
-                          onClick={() => {
-                            setActive(f.name);
-                            if (view === "canvas")
-                              changeView(mobile ? "code" : "split");
-                            if (mobile) setFilesOpen(false);
-                          }}
+                          onClick={() => openFile(f.name)}
                         >
                           <FileSymbol name={f.name} />
                           <span>{f.name}</span>
@@ -1845,7 +1862,6 @@ export default function Studio({ projectId }: { projectId: string }) {
                             <button
                               className="file-more"
                               aria-label={`Options for ${f.name}`}
-                              onClick={() => setActive(f.name)}
                             >
                               <DotsThreeIcon size={18} />
                             </button>
@@ -1854,6 +1870,7 @@ export default function Studio({ projectId }: { projectId: string }) {
                             <DropdownMenuItem
                               disabled={f.name === "index.html"}
                               onSelect={() => {
+                                setRenameTarget(f.name);
                                 setFileName(f.name);
                                 setFileError("");
                                 setModal("rename");
@@ -2258,7 +2275,7 @@ export default function Studio({ projectId }: { projectId: string }) {
                     ...p,
                     files: p.files.filter((f) => f.name !== deleteFile),
                   }));
-                  setActive("sketch.js");
+                  if (active === deleteFile) setActive("index.html");
                   setDeleteFile(null);
                 }}
               >

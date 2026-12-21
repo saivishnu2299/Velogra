@@ -2955,6 +2955,8 @@ kbd {
   container-type: inline-size;
 }
 .art-studio .preview-panel > .panel-bar {
+  /* Query the actual toolbar width, excluding any column for controls. */
+  container-type: inline-size;
   height: 48px;
   padding: 0 18px;
   border-bottom: 1px solid var(--border);
@@ -3194,18 +3196,24 @@ kbd {
   background: var(--surface-2);
   color: var(--foreground);
 }
-@media (min-width: 821px) {
-  .focus-canvas .preview-panel:has(.visual-controls:not([hidden])) {
+/* Short landscape screens need the same side-by-side layout as desktop.
+   Keeping the controls below the sketch can consume the entire canvas. */
+@media (min-width: 821px), (min-width: 520px) and (max-height: 500px) {
+  .view-canvas .preview-panel:has(.visual-controls:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(266px, 23vw, 334px);
     grid-template-rows: 48px minmax(0, 1fr) auto auto;
   }
-  .focus-canvas .visual-controls {
+  .view-canvas .preview-panel .visual-controls {
     grid-column: 2;
     grid-row: 1/-1;
+    max-height: none;
+    border-top: 0;
+    border-left: 1px solid var(--border);
   }
-  .focus-canvas .preview-panel > :not(.visual-controls) {
+  .view-canvas .preview-panel > :not(.visual-controls) {
     grid-column: 1;
+    min-width: 0;
   }
 }
 @media (min-width: 1101px) {
@@ -3335,8 +3343,8 @@ kbd {
   opacity: 1;
 }
 .art-studio .console-output {
-  max-height: 180px;
-  min-height: 70px;
+  max-height: min(140px, max(52px, 38dvh - 142px));
+  min-height: 0;
   flex-shrink: 0;
 }
 .art-studio .statusbar {
@@ -3860,5 +3868,79 @@ kbd {
 @media (max-width: 820px) {
   .art-studio .code-panel > .panel-bar {
     padding-left: 14px;
+  }
+}
+@media (hover: none), (max-width: 820px) {
+  .file-more {
+    opacity: 1;
+  }
+  .art-studio .workspace-name,
+  .parameter input[type="number"],
+  .library-search input,
+  .studio-dialog input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+}
+@media (max-height: 500px) {
+  .view-canvas .preview-panel:has(.visual-controls:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 244px;
+  }
+  .view-split .visual-controls {
+    max-height: 22dvh;
+  }
+  .view-split .preview-panel:has(.console-output) .visual-controls {
+    max-height: 16dvh;
+  }
+  .art-studio .studio-header {
+    height: 56px;
+    flex-wrap: nowrap;
+    padding: 0 10px;
+    align-items: center;
+    gap: 6px;
+  }
+  .art-studio .studio-header > * {
+    align-self: center;
+    margin-top: 0;
+  }
+  .art-studio .studio-header > [data-slot="tabs"] {
+    width: auto;
+    order: 0;
+    margin-top: 0;
+  }
+  .art-studio .studio-header [data-slot="tabs-trigger"] {
+    min-width: 0;
+  }
+  .art-studio .statusbar {
+    height: 44px;
+  }
+  .art-studio .studio-tool-dock button {
+    flex-direction: row;
+  }
+  .art-studio .sketch-frame {
+    --space: 12px;
+  }
+  .art-studio .console-bar {
+    padding: 0 10px;
+  }
+  .art-studio .console-bar > span {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+}
+@media (max-height: 500px) and (max-width: 519px) {
+  .art-studio .studio-header {
+    flex-wrap: wrap;
+    height: 96px;
+  }
+  .art-studio .studio-header > [data-slot="tabs"] {
+    width: 100%;
+    order: 4;
+  }
+  .art-studio .top-actions {
+    margin-left: auto;
+  }
+  .art-studio .visual-controls {
+    max-height: 20dvh;
   }
 }

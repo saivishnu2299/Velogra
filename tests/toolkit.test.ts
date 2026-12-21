@@ -172,8 +172,8 @@ test("toolkit dependencies survive archive round trips while regeneratable thumb
   );
   assert.equal(next.thumbnail, undefined);
   const index = next.files.find((file) => file.name === "index.html")!.content;
-  assert.ok(
-    index.includes("window.studio ??="),
-    "standalone defaults leave imported control values authoritative",
+  assert.equal(
+    index,
+    project.files.find((file) => file.name === "index.html")!.content,
   );
 });
