@@ -1,3 +1,4 @@
+import { readSettings, readVariations } from "./variations";
 import { strToU8, zipSync, unzipSync, strFromU8 } from "fflate";
 import { download, validName, type Project, type SketchFile } from "./projects";
 import {
@@ -72,6 +73,7 @@ export function projectZIP(project: Project): Blob {
       {
         name: project.name,
         params: project.params,
+        variations: project.variations,
         template: project.template,
         version: project.version,
       },
@@ -164,18 +166,9 @@ export async function importProjectZIP(file: File): Promise<Project> {
         next.template = info.template;
       if ([P5_LATEST, P5_LEGACY].includes(info.version))
         next.version = info.version;
-      if (
-        info.params &&
-        ["hue", "density", "speed"].every((key) =>
-          Number.isFinite(info.params[key]),
-        )
-      ) {
-        next.params = {
-          hue: Math.max(0, Math.min(360, info.params.hue)),
-          density: Math.max(12, Math.min(120, info.params.density)),
-          speed: Math.max(0, Math.min(100, info.params.speed)),
-        };
-      }
+      next.params = readSettings(info.params) ?? next.params;
+      const variations = readVariations(info.variations);
+      if (variations.length) next.variations = variations;
     } catch {}
   } else {
     const version = imported

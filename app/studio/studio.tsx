@@ -7,9 +7,12 @@ import Link from "next/link";
 import { registerProjectNavigationGuard } from "./navigation-guard";
 import { useRouter } from "next/navigation";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -32,7 +35,6 @@ import {
   SlidersHorizontalIcon,
   SparkleIcon,
   CaretDownIcon,
-  CaretRightIcon,
   CheckIcon,
   CommandIcon,
   UploadSimpleIcon,
@@ -40,7 +42,12 @@ import {
   TrashIcon,
   TerminalIcon,
   KeyboardIcon,
-  ArrowCounterClockwiseIcon,
+  VideoCameraIcon,
+  XIcon,
+  ArrowsOutIcon,
+  ArrowsInIcon,
+  SkipForwardIcon,
+  ColumnsIcon,
 } from "@phosphor-icons/react";
 import {
   Dialog,
@@ -62,7 +69,7 @@ import {
   TooltipContent,
 } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
-import { Slider } from "@/components/ui/slider";
+import { VisualControls } from "./visual-controls";
 import {
   Select,
   SelectTrigger,
@@ -109,7 +116,6 @@ import {
   importProjectZIP,
   toSketchFile,
 } from "./project-archive";
-import { CodeEditor } from "./editor";
 import { VelograMark } from "./brand";
 import { StarterGallery } from "./starter-gallery";
 import { ToolkitPanel } from "./toolkit-panel";
@@ -129,10 +135,13 @@ import {
   validName,
   download,
   cloneProject,
-  DEFAULT_PARAMS,
   type Project,
   type SketchFile,
 } from "./projects";
+
+const CodeEditor = lazy(() =>
+  import("./editor").then((module) => ({ default: module.CodeEditor })),
+);
 
 type Modal =
   | "gallery"
@@ -150,6 +159,14 @@ type Log = {
   line?: number;
   id: number;
 };
+function usesControls(file: SketchFile) {
+  return (
+    !file.binary &&
+    /\.m?js$/.test(file.name) &&
+    file.content.includes("window.studio")
+  );
+}
+
 function IconButton({
   label,
   children,
@@ -179,22 +196,6 @@ function IconButton({
     </Tooltip>
   );
 }
-function LabeledSlider(props: React.ComponentProps<typeof Slider>) {
-  const host = useRef<HTMLDivElement>(null);
-  const label = props["aria-label"];
-  useEffect(() => {
-    if (typeof label === "string")
-      host.current
-        ?.querySelector('[role="slider"]')
-        ?.setAttribute("aria-label", label);
-  }, [label]);
-  return (
-    <div ref={host}>
-      <Slider {...props} />
-    </div>
-  );
-}
-
 function FileSymbol({ name }: { name: string }) {
   const Icon = name.endsWith(".js")
     ? FileJsIcon
@@ -319,6 +320,8 @@ export default function Studio({ projectId }: { projectId: string }) {
   const [stats, setStats] = useState({ width: 640, height: 640, fps: 0 }),
     [cursor, setCursor] = useState([1, 1]),
     [controls, setControls] = useState(false),
+    [splitControls, setSplitControls] = useState(false),
+    [present, setPresent] = useState(false),
     [filesOpen, setFilesOpen] = useState(false),
     [fileName, setFileName] = useState(""),
     [fileError, setFileError] = useState(""),
@@ -330,15 +333,16 @@ export default function Studio({ projectId }: { projectId: string }) {
     logId = useRef(0),
     consoleEnd = useRef<HTMLDivElement>(null);
   const runFiles = useRef("");
+  const files = project?.files;
+  const fileSource = useMemo(() => JSON.stringify(files), [files]);
+  const recording = useRef<string | null>(null);
+  const [recordingId, setRecordingId] = useState<string | null>(null);
   const canvasBounds = useRef<DOMRect | null>(null);
   const canvasMotion = useRef<Animation | null>(null);
-  const changeView = (
-    next:
-      | "split"
-      | "canvas"
-      | "code"
-      | ((current: "split" | "canvas" | "code") => "split" | "canvas" | "code"),
-  ) => {
+  // Keep CodeMirror mounted after first use to preserve undo and selections.
+  const [editorOpened, setEditorOpened] = useState(false);
+  const changeView = (next: "split" | "canvas" | "code") => {
+    if (next !== "canvas") setEditorOpened(true);
     canvasBounds.current = iframe.current?.getBoundingClientRect() ?? null;
     canvasMotion.current?.cancel();
     setView(next);
@@ -419,13 +423,38 @@ export default function Studio({ projectId }: { projectId: string }) {
       ),
     [],
   );
+  const cancelClip = useCallback(() => {
+    if (!recording.current) return;
+    send("cancel-recording");
+    recording.current = null;
+    setRecordingId(null);
+  }, [send]);
+  const recordClip = () => {
+    if (recording.current || runState !== "running") return;
+    const id = crypto.randomUUID();
+    recording.current = id;
+    setRecordingId(id);
+    if (view === "code") changeView("canvas");
+    send("record", { id });
+  };
+  useEffect(() => {
+    if (!recordingId) return;
+    const timeout = setTimeout(() => {
+      cancelClip();
+      toast.error(
+        "Recording timed out. Keep the canvas visible and try again.",
+      );
+    }, 15000);
+    return () => clearTimeout(timeout);
+  }, [recordingId, cancelClip]);
   const run = useCallback(async () => {
     const p = projectRef.current;
     if (!p) return;
     try {
       token.current = crypto.randomUUID();
-      setLastRun(JSON.stringify(p.files));
+      cancelClip();
       runFiles.current = JSON.stringify(p.files);
+      setLastRun(runFiles.current);
       setLogs([]);
       setStats((s) => ({ ...s, fps: 0 }));
       setRunState("loading");
@@ -438,7 +467,14 @@ export default function Studio({ projectId }: { projectId: string }) {
       setRunState("error");
       toast.error((e as Error).message);
     }
-  }, []);
+  }, [cancelClip]);
+  const runAndShow = useCallback(() => {
+    if (recording.current) return;
+    setView((previous) =>
+      previous === "code" ? (mobile ? "canvas" : "split") : previous,
+    );
+    void run();
+  }, [mobile, run]);
   const pause = () => {
     if (runState === "paused") {
       send("resume");
@@ -449,6 +485,7 @@ export default function Studio({ projectId }: { projectId: string }) {
     }
   };
   const stop = () => {
+    cancelClip();
     token.current = crypto.randomUUID();
     setSource("");
     setRunState("stopped");
@@ -486,7 +523,7 @@ export default function Studio({ projectId }: { projectId: string }) {
             ? "sketch.js"
             : (item.files[0]?.name ?? "index.html"),
         );
-        setControls(false);
+        setControls(!mq.matches && item.files.some(usesControls));
         setReady(true);
       })
       .catch(() => {
@@ -547,15 +584,16 @@ export default function Studio({ projectId }: { projectId: string }) {
   }, [ready, loadedProjectId, run]);
   useEffect(() => {
     if (
+      !!recordingId ||
       !autoRun ||
       !ready ||
       !project ||
-      lastRun === JSON.stringify(project.files)
+      lastRun === fileSource
     )
       return;
     const timer = setTimeout(run, 800);
     return () => clearTimeout(timer);
-  }, [project, autoRun, ready, run, lastRun]);
+  }, [fileSource, recordingId, project, autoRun, ready, run, lastRun]);
   const visualParams = project?.params;
   useEffect(() => {
     if (visualParams) send("params", { params: visualParams });
@@ -568,8 +606,10 @@ export default function Studio({ projectId }: { projectId: string }) {
       )
         return;
       const d = e.data;
-      if (d.kind === "ready")
+      if (d.kind === "ready") {
         setRunState((s) => (s === "error" ? s : "running"));
+        send("params", { params: projectRef.current?.params });
+      } else if (d.kind === "escape") setPresent(false);
       else if (d.kind === "stats")
         setStats({
           width: Math.round(d.width),
@@ -585,13 +625,30 @@ export default function Studio({ projectId }: { projectId: string }) {
         setProject((current) =>
           current ? acceptThumbnail(current, d.revision, d.message) : current,
         );
-      } else if (d.kind === "snapshot") {
-        fetch(d.message)
-          .then((r) => r.blob())
-          .then((b) =>
-            download(b, `${projectRef.current?.name ?? "canvas"}.png`),
+      } else if (d.kind === "clip" || d.kind === "clip-error") {
+        if (!recording.current || d.id !== recording.current) return;
+        recording.current = null;
+        setRecordingId(null);
+        const clip = d.message;
+        if (d.kind === "clip-error") toast.error(String(clip));
+        else if (
+          clip instanceof Blob &&
+          clip.size &&
+          ["video/webm", "video/mp4"].includes(clip.type)
+        ) {
+          download(
+            clip,
+            `${projectRef.current?.name ?? "canvas"}.${clip.type.split("/")[1]}`,
           );
+          toast.success("Video exported");
+        } else toast.error("No video was captured.");
+      } else if (d.kind === "snapshot") {
+        if (!(d.message instanceof Blob) || d.message.type !== "image/png")
+          return;
+        download(d.message, `${projectRef.current?.name ?? "canvas"}.png`);
         toast.success("Canvas captured");
+      } else if (d.kind === "snapshot-error") {
+        toast.error(String(d.message));
       } else {
         setLogs((l) => [
           ...l.slice(-199),
@@ -611,7 +668,7 @@ export default function Studio({ projectId }: { projectId: string }) {
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, []);
+  }, [send]);
   useEffect(() => {
     if (!["running", "paused"].includes(runState)) return;
     const timer = setTimeout(() => {
@@ -652,7 +709,9 @@ export default function Studio({ projectId }: { projectId: string }) {
       if (current) await persistProject(current);
       if (next) await saveProject(next);
       if (!mounted.current) return false;
-      router.push(next ? `/studio/${encodeURIComponent(next.id)}` : "/");
+      router.push(
+        next ? `/studio/${encodeURIComponent(next.id)}` : "/#sketches",
+      );
       return true;
     } catch {
       navigating.current = false;
@@ -730,8 +789,6 @@ export default function Studio({ projectId }: { projectId: string }) {
       ...p,
       files: p.files.map((f) => (f.name === active ? { ...f, content } : f)),
     }));
-  const parameter = (key: keyof Project["params"], value: number) =>
-    update((p) => ({ ...p, params: { ...p.params, [key]: value } }));
   const formatCode = useCallback(async () => {
     const p = projectRef.current,
       f = p?.files.find((f) => f.name === active);
@@ -927,7 +984,7 @@ export default function Studio({ projectId }: { projectId: string }) {
     setModal(null);
     switch (name) {
       case "Run sketch":
-        void run();
+        runAndShow();
         break;
       case "Explore starter sketches":
         setModal("gallery");
@@ -942,7 +999,7 @@ export default function Studio({ projectId }: { projectId: string }) {
         setDark((d) => !d);
         break;
       case "Canvas focus":
-        changeView((v) => (v === "canvas" ? "split" : "canvas"));
+        setPresent(true);
         break;
       case "Export HTML":
         exportHTML();
@@ -960,6 +1017,7 @@ export default function Studio({ projectId }: { projectId: string }) {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPresent(false);
       if (e.defaultPrevented || !(e.metaKey || e.ctrlKey)) return;
       if (navigating.current) {
         e.preventDefault();
@@ -967,7 +1025,7 @@ export default function Studio({ projectId }: { projectId: string }) {
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        run();
+        runAndShow();
       } else if (e.key === "k") {
         e.preventDefault();
         setModal("commands");
@@ -991,7 +1049,7 @@ export default function Studio({ projectId }: { projectId: string }) {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [run, formatCode, persistProject, setModal]);
+  }, [runAndShow, formatCode, persistProject, setModal]);
   useEffect(() => {
     type Context = {
       registerTool: (
@@ -1113,30 +1171,45 @@ export default function Studio({ projectId }: { projectId: string }) {
     return () => lifetime.abort();
   }, [update]);
 
-  const supportsControls = project?.files.some(
-    (f) =>
-      !f.binary &&
-      f.name.endsWith(".js") &&
-      f.content.includes("window.studio"),
-  );
-  const hasMotion = !["brush", "blank", "sound"].includes(
-    project?.template ?? "",
-  );
+  const supportsControls = files?.some(usesControls);
+  const controlsOpen =
+    !present &&
+    (view === "split" ? splitControls : view === "canvas" && controls);
+  const showControls = (open: boolean) => {
+    if (view === "split") setSplitControls(open);
+    else setControls(open);
+    if (view === "code") changeView("canvas");
+    if (!open) document.getElementById("studio-controls-toggle")?.focus();
+  };
+  const fileStrip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (view !== "canvas")
+      fileStrip.current
+        ?.querySelector("[aria-current]")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, view]);
   const file = project?.files.find((f) => f.name === active),
     currentTemplate = templates.find((t) => t.id === project?.template),
     errors = logs.filter((l) => l.kind === "error").length,
-    dirty = project && lastRun !== JSON.stringify(project.files),
-    previewStale = dirty && runState !== "loading" && runState !== "error",
-    controlsChanged =
-      project?.params.hue !== DEFAULT_PARAMS.hue ||
-      project?.params.density !== DEFAULT_PARAMS.density ||
-      project?.params.speed !== DEFAULT_PARAMS.speed;
+    dirty = project && lastRun !== fileSource,
+    previewStale = dirty && runState !== "loading" && runState !== "error";
   const panelCode = (
     <section className="code-panel">
       <div className="panel-bar">
         <div className="file-tab">
-          <FileSymbol name={active} />
-          <span>{active}</span>
+          <nav aria-label="Sketch files" ref={fileStrip}>
+            {project?.files.map((item) => (
+              <button
+                key={item.name}
+                aria-current={item.name === active ? "page" : undefined}
+                title={item.name}
+                onClick={() => setActive(item.name)}
+              >
+                <FileSymbol name={item.name} />
+                <span>{item.name}</span>
+              </button>
+            ))}
+          </nav>
           {dirty && <span className="unsynced">Edited</span>}
         </div>
         <div className="mobile-file-picker">
@@ -1218,17 +1291,27 @@ export default function Studio({ projectId }: { projectId: string }) {
           <code>{JSON.stringify(file.name)}</code>
         </div>
       ) : file ? (
-        <CodeEditor
-          fileKey={`${project?.id}:${active}`}
-          name={active}
-          value={file.content}
-          dark={dark}
-          onChange={edit}
-          onCursor={(l, c) => setCursor([l, c])}
-          onRun={run}
-          fontSize={fontSize}
-          lineWrap={!mobile}
-        />
+        editorOpened && (
+          <Suspense
+            fallback={
+              <div className="editor-host" role="status">
+                Opening editor…
+              </div>
+            }
+          >
+            <CodeEditor
+              fileKey={`${project?.id}:${active}`}
+              name={active}
+              value={file.content}
+              dark={dark}
+              onChange={edit}
+              onCursor={(l, c) => setCursor([l, c])}
+              onRun={runAndShow}
+              fontSize={fontSize}
+              lineWrap={!mobile}
+            />
+          </Suspense>
+        )
       ) : (
         <div className="asset-view">
           <FileIcon size={32} />
@@ -1247,8 +1330,6 @@ export default function Studio({ projectId }: { projectId: string }) {
     <section className="preview-panel">
       <div className="panel-bar">
         <div className="canvas-title">
-          <FrameCornersIcon size={18} />
-          <span>Canvas</span>
           <span
             className={`run-label ${previewStale ? "stale" : runState}`}
             role="status"
@@ -1263,12 +1344,30 @@ export default function Studio({ projectId }: { projectId: string }) {
                   ? "Check messages"
                   : runState.charAt(0).toUpperCase() + runState.slice(1)}
           </span>
+          {recordingId ? (
+            <button
+              className="cancel-clip"
+              onClick={cancelClip}
+              aria-label="Cancel video recording"
+            >
+              Recording · 5s <XIcon size={14} />
+            </button>
+          ) : (
+            <span className="canvas-info">
+              <span>
+                {stats.width} × {stats.height}
+              </span>
+              <span>{runState === "running" ? stats.fps : 0} fps</span>
+            </span>
+          )}
         </div>
         <div className="panel-tools">
           <IconButton
             label={runState === "paused" ? "Resume sketch" : "Pause sketch"}
             onClick={pause}
-            disabled={!["running", "paused"].includes(runState)}
+            disabled={
+              !!recordingId || !["running", "paused"].includes(runState)
+            }
           >
             {runState === "paused" ? (
               <PlayIcon size={17} />
@@ -1276,12 +1375,23 @@ export default function Studio({ projectId }: { projectId: string }) {
               <PauseIcon size={17} />
             )}
           </IconButton>
+          {runState === "paused" && (
+            <IconButton label="Advance one frame" onClick={() => send("step")}>
+              <SkipForwardIcon size={17} />
+            </IconButton>
+          )}
           <IconButton
             label="Capture canvas as PNG"
             onClick={() => send("snapshot")}
             disabled={!source}
           >
             <ImageIcon size={17} />
+          </IconButton>
+          <IconButton
+            label={present ? "Exit focus mode · Esc" : "Focus canvas"}
+            onClick={() => setPresent(!present)}
+          >
+            {present ? <ArrowsInIcon size={18} /> : <ArrowsOutIcon size={18} />}
           </IconButton>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1290,7 +1400,12 @@ export default function Studio({ projectId }: { projectId: string }) {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setConsoleOpen(!consoleOpen)}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setPresent(false);
+                  setConsoleOpen(!consoleOpen);
+                }}
+              >
                 Sketch messages
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={run}>Restart sketch</DropdownMenuItem>
@@ -1313,6 +1428,14 @@ export default function Studio({ projectId }: { projectId: string }) {
           <iframe
             ref={iframe}
             title="Live p5.js sketch"
+            style={
+              {
+                "--ratio":
+                  stats.width > 0 && stats.height > 0
+                    ? stats.width / stats.height
+                    : 1,
+              } as React.CSSProperties
+            }
             className="sketch-frame"
             sandbox="allow-scripts allow-downloads allow-modals allow-forms allow-pointer-lock allow-presentation"
             allow="fullscreen; autoplay; camera; microphone"
@@ -1333,129 +1456,32 @@ export default function Studio({ projectId }: { projectId: string }) {
           </div>
         )}
       </div>
-      <div className="canvas-info">
-        <span>
-          {stats.width} × {stats.height}
-        </span>
-        <span>
-          {["running", "paused"].includes(runState)
-            ? `${runState === "paused" ? 0 : stats.fps} fps`
-            : "p5.js"}
-        </span>
-      </div>
-      {currentTemplate && supportsControls && controls && (
-        <div className="creative-controls">
-          <button
-            className="controls-heading"
-            onClick={() => {
-              setControls(false);
-              document.getElementById("studio-controls-toggle")?.focus();
-            }}
-            aria-expanded={controls}
-          >
-            <span>
-              <SlidersHorizontalIcon size={17} /> Controls
-            </span>
-            <span>
-              <CaretDownIcon className="controls-chevron" size={14} />
-            </span>
-          </button>
-          <div
-            className={`controls-body ${controls ? "is-open" : ""}`}
-            aria-hidden={!controls}
-            inert={!controls}
-          >
-            <div>
-              <div
-                className={`control-grid ${hasMotion ? "" : "two-controls"}`}
-              >
-                <div className="control">
-                  <label>
-                    Color
-                    <span className="control-value">
-                      <i
-                        style={{
-                          background: `hsl(${project?.params.hue} 35% 65%)`,
-                        }}
-                        className="color-dot"
-                        aria-hidden="true"
-                      />
-                      {project?.params.hue}°
-                    </span>
-                  </label>
-                  <LabeledSlider
-                    aria-label="Color hue"
-                    min={0}
-                    max={360}
-                    step={1}
-                    value={[project?.params.hue ?? 165]}
-                    onValueChange={(v) => parameter("hue", v[0])}
-                  />
-                </div>
-                <div className="control">
-                  <label>
-                    {project?.template === "brush"
-                      ? "Brush size"
-                      : project?.template === "blank"
-                        ? "Size"
-                        : "Detail"}{" "}
-                    <span>{project?.params.density}</span>
-                  </label>
-                  <LabeledSlider
-                    aria-label={
-                      project?.template === "brush" ? "Brush size" : "Detail"
-                    }
-                    min={12}
-                    max={120}
-                    step={1}
-                    value={[project?.params.density ?? 72]}
-                    onValueChange={(v) => parameter("density", v[0])}
-                  />
-                </div>
-                {hasMotion && (
-                  <div className="control">
-                    <label>
-                      Motion{" "}
-                      <span>
-                        {project?.params.speed === 0
-                          ? "Still"
-                          : project?.params.speed}
-                      </span>
-                    </label>
-                    <LabeledSlider
-                      aria-label="Motion speed"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={[project?.params.speed ?? 35]}
-                      onValueChange={(v) => parameter("speed", v[0])}
-                    />
-                  </div>
-                )}
-              </div>
-              <p className="canvas-tip">{currentTemplate.tip}</p>
-              {controlsChanged && (
-                <button
-                  className="reset-controls"
-                  onClick={() =>
-                    update((p) => ({ ...p, params: { ...DEFAULT_PARAMS } }))
-                  }
-                >
-                  <ArrowCounterClockwiseIcon size={14} /> Reset controls
-                </button>
-              )}
-              <button className="next-idea" onClick={() => setModal("gallery")}>
-                Explore templates <CaretRightIcon size={14} />
-              </button>
-            </div>
-          </div>
-        </div>
+      {project && supportsControls && (
+        <VisualControls
+          params={project.params}
+          variations={project.variations ?? []}
+          template={currentTemplate}
+          onChange={(params) => update((p) => ({ ...p, params }))}
+          onSave={(variations) => update((p) => ({ ...p, variations }))}
+          onClose={() => showControls(false)}
+          hidden={!controlsOpen}
+        />
       )}
-      {ready && controls && (!currentTemplate || !supportsControls) && (
-        <div className="canvas-companion">
-          <h3>Make it yours</h3>
+      {ready && controlsOpen && !supportsControls && (
+        <aside className="visual-controls">
+          <div className="controls-title">
+            <h2>Controls</h2>
+            <button
+              className="icon-button"
+              onClick={() => showControls(false)}
+              aria-label="Close controls"
+            >
+              ×
+            </button>
+          </div>
           <p>
-            Open the code to add your own shapes, images, motion, and sound.
+            Use <code>window.studio.hue</code>, <code>density</code> or{" "}
+            <code>speed</code> in your sketch to connect the sliders.
           </p>
           <button
             className="outline-button"
@@ -1463,10 +1489,7 @@ export default function Studio({ projectId }: { projectId: string }) {
           >
             Open code <CodeIcon size={16} />
           </button>
-          <button className="next-idea" onClick={() => setModal("gallery")}>
-            Explore templates <CaretRightIcon size={14} />
-          </button>
-        </div>
+        </aside>
       )}
       <div
         className={`console-bar ${!consoleOpen && !dirty && !errors ? "quiet" : ""}`}
@@ -1552,7 +1575,7 @@ export default function Studio({ projectId }: { projectId: string }) {
             <div className="library-actions">
               <button
                 className="outline-button"
-                onClick={() => router.push("/")}
+                onClick={() => router.push("/#sketches")}
               >
                 Back to projects
               </button>
@@ -1585,7 +1608,7 @@ export default function Studio({ projectId }: { projectId: string }) {
         onKeyDownCapture={(event) => {
           if (leaving) event.preventDefault();
         }}
-        className={`studio art-studio ${filesOpen ? "files-open" : ""} ${leaving ? "is-navigating" : ""} view-${view} ${reduceMotion ? "reduce-motion" : ""} ${runState === "loading" ? "is-loading" : ""} ${dark ? "dark" : ""} ${view === "canvas" && !mobile ? "focus-canvas" : ""}`}
+        className={`studio art-studio ${present ? "presenting" : ""} ${filesOpen ? "files-open" : ""} ${leaving ? "is-navigating" : ""} view-${view} ${reduceMotion ? "reduce-motion" : ""} ${runState === "loading" ? "is-loading" : ""} ${dark ? "dark" : ""} ${view === "canvas" && !mobile ? "focus-canvas" : ""}`}
       >
         <a className="skip-link" href="#creative-workspace">
           Skip to workspace
@@ -1653,9 +1676,20 @@ export default function Studio({ projectId }: { projectId: string }) {
             onValueChange={(v) => changeView(v as "canvas" | "split" | "code")}
           >
             <TabsList aria-label="Workspace view">
-              <TabsTrigger value="canvas">Canvas</TabsTrigger>
-              {!mobile && <TabsTrigger value="split">Split</TabsTrigger>}
-              <TabsTrigger value="code">Code</TabsTrigger>
+              <TabsTrigger value="canvas">
+                <FrameCornersIcon size={15} />
+                Canvas
+              </TabsTrigger>
+              {!mobile && (
+                <TabsTrigger value="split">
+                  <ColumnsIcon size={15} />
+                  Split
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="code">
+                <CodeIcon size={15} />
+                Code
+              </TabsTrigger>
             </TabsList>
           </Tabs>
           <div className="top-actions">
@@ -1692,7 +1726,7 @@ export default function Studio({ projectId }: { projectId: string }) {
             >
               <CommandIcon size={18} />
             </IconButton>
-            <AppearanceSelect />
+            <AppearanceSelect compact />
             <div className="toolbar-divider" />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -1715,12 +1749,18 @@ export default function Studio({ projectId }: { projectId: string }) {
                 >
                   Canvas PNG
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={recordClip}
+                  disabled={!!recordingId || runState !== "running"}
+                >
+                  <VideoCameraIcon size={16} /> Record 5s video · silent
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <button
               className="run primary-button"
-              onClick={run}
-              disabled={!ready || runState === "loading"}
+              onClick={runAndShow}
+              disabled={!ready || runState === "loading" || !!recordingId}
               aria-label={dirty ? "Update preview" : "Run sketch"}
             >
               <PlayIcon size={14} weight="fill" />
@@ -1860,7 +1900,7 @@ export default function Studio({ projectId }: { projectId: string }) {
                 </a>
               </SidebarFooter>
             </Sidebar>
-            <div className={`main-panels layout-${view}`}>
+            <div className={`main-panels layout-${present ? "canvas" : view}`}>
               <ResizablePanelGroup orientation="horizontal">
                 <ResizablePanel
                   className="code-resizable"
@@ -1893,11 +1933,8 @@ export default function Studio({ projectId }: { projectId: string }) {
             </button>
             <button
               id="studio-controls-toggle"
-              aria-pressed={controls}
-              onClick={() => {
-                setControls(!controls);
-                if (view === "code") changeView("canvas");
-              }}
+              aria-pressed={controlsOpen}
+              onClick={() => showControls(!controlsOpen)}
             >
               <SlidersHorizontalIcon size={17} />
               Controls
@@ -1919,7 +1956,7 @@ export default function Studio({ projectId }: { projectId: string }) {
               p5.js {project?.version ?? P5_LATEST}
             </span>
             <span className="status-separator" />
-            <button onClick={() => setModal("settings")}>
+            <button aria-pressed={autoRun} onClick={() => setAutoRun(!autoRun)}>
               Auto-run <span>{autoRun ? "on" : "off"}</span>
             </button>
           </div>
@@ -1981,11 +2018,11 @@ export default function Studio({ projectId }: { projectId: string }) {
                   (
                     {
                       gallery: "Start a sketch",
-                      reference: "A little help goes a long way.",
-                      settings: "Your studio, your way.",
+                      reference: "Sketch guide",
+                      settings: "Studio settings",
                       addfile: "Add a file",
                       rename: "Rename file",
-                      library: "A few more possibilities.",
+                      library: "Creative toolkit",
                       commands: "What would you like to do?",
                     } as Record<string, string>
                   )[modal ?? ""]
@@ -1998,14 +2035,15 @@ export default function Studio({ projectId }: { projectId: string }) {
                       gallery:
                         "Choose a template. Your current sketch stays saved on this device.",
                       reference:
-                        "You don’t need to know everything. Start with one small change.",
-                      settings: "Make room for the way you like to create.",
+                        "Learn the basics of p5.js and find keyboard shortcuts.",
+                      settings:
+                        "Adjust the editor, canvas playback and appearance.",
                       addfile:
                         "JavaScript, CSS, data, shaders. Give your file a name.",
                       rename:
                         "Update references to this file in your sketch after renaming.",
                       library:
-                        "Choose a tool. Give your idea another dimension.",
+                        "Add a library to this sketch or open an example in a new project.",
                       commands:
                         "Search actions or use the shortcuts you already know.",
                     } as Record<string, string>
@@ -2069,7 +2107,8 @@ export default function Studio({ projectId }: { projectId: string }) {
                 </label>
                 <label>
                   <span>
-                    Appearance<small>System follows your computer’s setting.</small>
+                    Appearance
+                    <small>System follows your computer’s setting.</small>
                   </span>
                   <AppearanceSelect />
                 </label>

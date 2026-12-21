@@ -1,3 +1,4 @@
+import { solarWeave } from "./solar-weave";
 import { moreTemplates } from "./more-templates";
 import { DEFAULT_PARAMS, type Project } from "./projects";
 import { addScript, creativeTools, toolSource } from "./toolkit";
@@ -78,6 +79,7 @@ export type Template = {
   tip: string;
   color: string;
   code: string;
+  hue?: number;
   sound?: boolean;
   tool?: string;
 };
@@ -375,6 +377,7 @@ function draw(){
 `,
   },
   ...moreTemplates,
+  solarWeave,
   {
     id: "blank",
     name: "An open canvas",
@@ -418,7 +421,7 @@ export function makeProject(template = templates[0]): Project {
     name: template.name,
     template: template.id,
     version,
-    params: { ...DEFAULT_PARAMS },
+    params: { ...DEFAULT_PARAMS, hue: template.hue ?? DEFAULT_PARAMS.hue },
     updated: Date.now(),
     files: [
       { name: "sketch.js", content: template.code },

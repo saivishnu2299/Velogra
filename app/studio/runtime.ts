@@ -182,11 +182,50 @@ function bridge(token: string) {
  for(const kind of ['log','info','warn','error']){const original=console[kind].bind(console);console[kind]=(...args)=>{original(...args);window.__report(kind,args.map(__safe).join(' '));};}
  window.addEventListener('error',e=>{if(e.message)window.__report('error',e.message,{file:e.filename,line:e.lineno});else if(e.target?.src)window.__report('error','Could not load resource: '+e.target.src);});
  window.addEventListener('unhandledrejection',e=>window.__report('error',e.reason?.message||String(e.reason)));
+ window.addEventListener('keydown',e=>{if(e.key==='Escape')window.__report('escape','');});
+ let __paused=false;
+ let __recording;
+ function __startClip(id) {
+  let stream;
+  try {
+   const canvas=document.querySelector("canvas");
+   if (!canvas) throw new Error("This sketch has no canvas to record.");
+   const mime=window.MediaRecorder && ["video/webm;codecs=vp9","video/webm","video/mp4"].find(type=>MediaRecorder.isTypeSupported(type));
+   if (!mime || !canvas.captureStream) throw new Error("This browser cannot record canvas video. Try exporting a PNG.");
+   stream=canvas.captureStream(30);
+   const recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:6000000});
+   const chunks=[];
+   const finish=(error)=>{
+    clearTimeout(timer);
+    stream.getTracks().forEach(track=>track.stop());
+    if (__recording?.id!==id) return;
+    __recording=null;
+    if(error||!chunks.length)window.__report("clip-error","Could not record this canvas.",{id});
+    else window.__report("clip",new Blob(chunks,{type:mime.split(";")[0]}),{id});
+   };
+   recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
+   recorder.onerror=()=>finish(true);
+   recorder.onstop=()=>finish(false);
+   recorder.start();
+   const timer=setTimeout(()=>{if(recorder.state!=="inactive")recorder.stop();},5000);
+   __recording={id,cancel:()=>{
+    __recording=null;
+    if(recorder.state!=="inactive")recorder.stop();
+    finish(true);
+   }};
+  }catch(error){
+   stream?.getTracks().forEach(track=>track.stop());
+   window.__report("clip-error",error.message,{id});
+  }
+ }
  window.addEventListener('message',e=>{
   if(e.source!==parent||e.data?.canvasStudio!==__token)return;
-  if(e.data.action==='params')Object.assign(window.studio,e.data.params);
-  if(e.data.action==='pause'){window.noLoop?.();window.getAudioContext?.().suspend();window.gsap?.globalTimeline.pause();}
-  if(e.data.action==='resume'){window.loop?.();window.getAudioContext?.().resume();window.gsap?.globalTimeline.resume();}
+  if(e.data.action==='params'){Object.assign(window.studio,e.data.params);if(__paused)window.redraw?.();}
+  if(e.data.action==='pause'){__paused=true;window.noLoop?.();window.getAudioContext?.().suspend();window.gsap?.globalTimeline.pause();}
+  if(e.data.action==='resume'){__paused=false;window.loop?.();window.getAudioContext?.().resume();window.gsap?.globalTimeline.resume();}
+  if(e.data.action==='record'){__recording?.cancel();__startClip(e.data.id);}
+  if(e.data.action==='cancel-recording')__recording?.cancel();
+  if(e.data.action==='step' && __paused)window.redraw?.();
   if(e.data.action==='thumbnail'){
    try{const source=document.querySelector('canvas');if(!source||!source.width||!source.height)return;
     const c=document.createElement('canvas');const scale=Math.min(1,480/Math.max(source.width,source.height));c.width=Math.round(source.width*scale);c.height=Math.round(source.height*scale);
@@ -196,8 +235,8 @@ function bridge(token: string) {
    }catch{} // Cross-origin images can make a canvas uncapturable; the sketch still works.
   }
   if(e.data.action==='snapshot'){
-   try{const canvas=document.querySelector('canvas');if(!canvas)throw new Error('This sketch has no canvas to capture.');window.__report('snapshot',canvas.toDataURL('image/png'));}
-   catch(error){window.__report('error',error.message);}
+   try{const canvas=document.querySelector('canvas');if(!canvas)throw new Error('This sketch has no canvas to capture.');canvas.toBlob(blob=>blob?window.__report('snapshot',blob):window.__report('snapshot-error','Could not capture this canvas.'),'image/png');}
+   catch(error){window.__report('snapshot-error',error.message);}
   }
  });
  window.addEventListener('load',()=>window.__report('ready','Sketch is running'));

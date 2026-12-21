@@ -9,6 +9,7 @@ export type Project = {
   name: string;
   files: SketchFile[];
   params: { hue: number; density: number; speed: number };
+  variations?: Project["params"][];
   template: string;
   version: string;
   updated: number;
@@ -128,6 +129,9 @@ export function cloneProject(project: Project): Project {
     name: project.name.slice(0, 75) + " copy",
     files: project.files.map((file) => ({ ...file })),
     params: { ...project.params },
+    ...(project.variations && {
+      variations: project.variations.map((item) => ({ ...item })),
+    }),
     updated: Date.now(),
   };
 }

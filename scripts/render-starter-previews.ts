@@ -10,9 +10,13 @@ import {
 } from "../app/studio/templates";
 import { creativeTools } from "../app/studio/toolkit";
 const nonce = randomUUID();
-const cases = templates.flatMap((template) =>
-  [P5_LATEST, P5_LEGACY].map((version) => ({ id: template.id, version })),
-);
+const selection = process.argv.slice(2).filter((arg) => arg !== "--check-only");
+const checkOnly = process.argv.includes("--check-only");
+const cases = templates
+  .filter((t) => !selection.length || selection.includes(t.id))
+  .flatMap((template) =>
+    [P5_LATEST, P5_LEGACY].map((version) => ({ id: template.id, version })),
+  );
 const results: object[] = [];
 function fixture(id: string, version: string) {
   const template = templates.find((t) => t.id === id)!;
@@ -71,6 +75,7 @@ const server = createServer(async (req, res) => {
       if (!template || ![P5_LATEST, P5_LEGACY].includes(result.version))
         throw Error("Invalid case");
       if (
+        !checkOnly &&
         result.image &&
         result.version === (template.sound ? P5_LEGACY : P5_LATEST)
       ) {

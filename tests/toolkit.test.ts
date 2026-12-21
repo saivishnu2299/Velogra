@@ -76,9 +76,12 @@ test("invalid dependencies fail without changing projects", () => {
   );
 });
 
-test("twenty starters declare the appropriate dependencies and audio version", () => {
-  assert.equal(templates.length, 20);
-  assert.equal(new Set(templates.map((template) => template.id)).size, 20);
+test("all starters declare the appropriate dependencies and audio version", () => {
+  assert.equal(templates.length, 21);
+  assert.equal(
+    new Set(templates.map((template) => template.id)).size,
+    templates.length,
+  );
   for (const template of templates) {
     const project = makeProject(template);
     assert.equal(project.version, template.sound ? P5_LEGACY : P5_LATEST);

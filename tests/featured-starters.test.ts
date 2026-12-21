@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   featuredStarters,
+  findStarters,
   nextFeaturedOffset,
 } from "../app/studio/featured-starters";
 import { templates } from "../app/studio/templates";
@@ -32,4 +33,17 @@ test("invalid saved rotation offsets recover safely", () => {
     assert.deepEqual(featuredStarters(offset), featuredStarters(0));
     assert.equal(nextFeaturedOffset(offset), 4);
   }
+});
+
+test("starter search combines keywords, tool names and categories without losing items on rotation", () => {
+  const ids = (text: string, category = "") =>
+    findStarters(text, category, 0).map((t) => t.id);
+  assert.deepEqual(ids("  MATTER.js gravity "), ["gravity"]);
+  assert.deepEqual(ids("liquid", "SHADERS"), ["liquid"]);
+  assert.deepEqual(ids("liquid", "DRAWING"), []);
+  assert.deepEqual(ids("solar", "GENERATIVE"), ["solar"]);
+  const rotated = findStarters("", "", 4);
+  assert.deepEqual(rotated.slice(0, 4), featuredStarters(4));
+  assert.equal(rotated.length, templates.length);
+  assert.equal(new Set(rotated).size, templates.length);
 });

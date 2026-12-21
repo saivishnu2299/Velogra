@@ -139,7 +139,7 @@ export function CodeEditor({
       v.dispatch({
         changes: { from: 0, to: v.state.doc.length, insert: value },
       });
-  }, [value]);
+  }, [fileKey, value]);
   useEffect(() => {
     view.current?.dispatch({
       effects: [
@@ -149,14 +149,14 @@ export function CodeEditor({
         ),
       ],
     });
-  }, [dark, fontSize]);
+  }, [fileKey, dark, fontSize]);
   useEffect(() => {
     view.current?.dispatch({
       effects: wrapping.current.reconfigure(
         lineWrap ? EditorView.lineWrapping : [],
       ),
     });
-  }, [lineWrap]);
+  }, [fileKey, lineWrap]);
   return (
     <div
       className="editor-host"

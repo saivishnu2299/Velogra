@@ -62,10 +62,12 @@ test("project library persistence and archive workflows", async (suite) => {
       assert.notEqual(copy.id, original.id);
       copy.files[0].content = "copy only";
       copy.params.hue = 12;
+      copy.variations = [{ ...copy.params }];
       assert.notEqual(copy.files[0].content, original.files[0].content);
       assert.notEqual(copy.params.hue, original.params.hue);
       await saveProject(original);
       await saveProject(copy);
+      assert.deepEqual(await readProject(copy.id), copy);
       assert.deepEqual(await readProject(original.id), original);
       assert.equal(
         cloneProject({ ...original, name: "x".repeat(80) }).name.length,

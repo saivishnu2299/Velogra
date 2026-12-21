@@ -8,11 +8,14 @@ Velogra is a browser studio for making art, animation, and sound with p5.js, a J
 
 ## Make your first sketch
 
-1. Try **Chromatic orbit**, one of 20 starting points in the gallery. To begin from scratch, select **Blank sketch**.
-2. Try the canvas controls. In Chromatic orbit, you can change the color, density, and speed without editing code.
-3. Switch to **Code** to see how the sketch works. On a larger screen, **Split** puts the canvas and editor side by side. Select **Run** or **Update** to see your changes.
+1. In **Explore**, try a palette on **Solar weave**, then choose **Remix sketch**. You can also search the 21 starters by technique or library, or start with **Blank sketch**.
+2. In **Controls**, drag a slider or enter an exact value. **Shuffle** tries a new combination. Use the arrows to undo or redo a change. Save up to six **Variations** per sketch and select a row to recall its settings. Variations store the controls only. Duplicate a sketch to keep a separate version of its code.
+3. Pause the sketch to step through it one frame at a time. **Focus canvas** hides the editor and controls until you press Escape or exit focus mode.
+4. Switch to **Code** to edit a file. On a larger screen, **Split** puts the canvas and editor side by side. Select **Run** or **Update** to see your changes.
 
-Velogra saves your sketches and their settings in the browser you’re using. To keep a backup or move a sketch to another device, export a **Project ZIP** and reopen it with **Import ZIP**. You can also export a **Canvas PNG** for a still image or **Standalone HTML** to run the sketch outside Velogra. Exported sketches can still need an internet connection to load their libraries.
+Velogra saves sketches and variations in this browser. In **My sketches**, pin favorite projects to the top or switch to list view. Export a **Project ZIP** to keep a backup or move your work to another device, then reopen it with **Import ZIP**.
+
+**Canvas PNG** saves a still image. While a sketch is running, **Record 5s video** captures the canvas without audio in browsers that support canvas recording. Keep the canvas visible until the WebM or MP4 downloads. **Standalone HTML** runs the sketch outside Velogra and may require an internet connection to load its libraries.
 
 ## Creative toolkit
 
@@ -70,4 +73,4 @@ Run `npm start` after building to preview the production build on your machine w
 - The [browser storage code](app/studio/projects.ts) and [ZIP import and export code](app/studio/project-archive.ts) handle saving and moving projects.
 - The [test suite](tests) covers project storage, navigation, starters, and toolkit behavior.
 
-To refresh the starter gallery images, run `npx tsx scripts/render-starter-previews.ts`, open [localhost:3031](http://localhost:3031), and use the verification button. The harness checks both supported p5.js versions and writes the gallery images to `public/starters/`.
+To refresh the starter gallery images, run `npx tsx scripts/render-starter-previews.ts`, open [localhost:3031](http://localhost:3031), and use the verification button. The harness checks both supported p5.js versions and writes the gallery images to `public/starters/`. Append a starter ID such as `solar` to render that sketch alone. Add `--check-only` to test playback without replacing images.
