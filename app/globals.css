@@ -3944,3 +3944,8 @@ kbd {
     max-height: 20dvh;
   }
 }
+
+/* Passive confirmations must never intercept the next edit or tap. */
+[data-sonner-toast]:is([data-type="success"], [data-type="info"]):not(:has(button, a)) {
+  pointer-events: none;
+}

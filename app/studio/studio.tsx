@@ -110,7 +110,7 @@ import {
   CommandEmpty,
   CommandGroup,
 } from "@/components/ui/command";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
 import {
   exportProjectZIP,
   importProjectZIP,
@@ -1615,11 +1615,6 @@ export default function Studio({ projectId }: { projectId: string }) {
             </div>
           )}
         </section>
-        <Toaster
-          position="bottom-right"
-          theme={dark ? "dark" : "light"}
-          richColors
-        />
       </main>
     );
 
@@ -2284,11 +2279,6 @@ export default function Studio({ projectId }: { projectId: string }) {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        <Toaster
-          position="bottom-right"
-          theme={dark ? "dark" : "light"}
-          richColors
-        />
       </main>
     </TooltipProvider>
   );

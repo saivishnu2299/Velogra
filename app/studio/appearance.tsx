@@ -2,6 +2,8 @@
 
 import { MonitorIcon, SunIcon, MoonIcon } from "@phosphor-icons/react";
 import { ThemeProvider, useTheme } from "next-themes";
+import { usePathname } from "next/navigation";
+import { Toaster } from "sonner";
 import { useSyncExternalStore, type ReactNode } from "react";
 
 const subscribe = () => () => {};
@@ -17,7 +19,27 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       disableTransitionOnChange
     >
       {children}
+      <Notifications />
     </ThemeProvider>
+  );
+}
+
+function Notifications() {
+  const path = usePathname();
+  const { dark } = useAppearance();
+  const studio = path?.startsWith("/studio/");
+  // Drop old notifications on navigation. Keep new ones above the studio's
+  // tool dock and Messages bar, including when a phone changes orientation.
+  return (
+    <Toaster
+      key={path}
+      theme={dark ? "dark" : "light"}
+      position="bottom-right"
+      offset={studio ? { bottom: 96 } : undefined}
+      mobileOffset={studio ? { bottom: 110 } : undefined}
+      visibleToasts={2}
+      richColors
+    />
   );
 }
 

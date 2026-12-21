@@ -50,7 +50,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
 import { VelograMark } from "./brand";
 import {
   cloneProject,
@@ -664,11 +664,6 @@ export default function ProjectLibrary() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <Toaster
-        position="bottom-right"
-        theme={dark ? "dark" : "light"}
-        richColors
-      />
     </main>
   );
 }
